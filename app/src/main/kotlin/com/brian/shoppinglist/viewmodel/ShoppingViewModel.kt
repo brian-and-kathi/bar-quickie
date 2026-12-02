@@ -52,6 +52,10 @@ class ShoppingViewModel(app: Application) : AndroidViewModel(app) {
             when (val result = repository.login(pin)) {
                 LoginResult.Success -> {
                     if (token != epoch) return@launch
+                    if (!repository.hasAdmin()) {
+                        showSignedOut()
+                        return@launch
+                    }
                     _state.update {
                         it.copy(signedIn = true, submitting = false, loading = true, booting = false)
                     }
@@ -84,6 +88,11 @@ class ShoppingViewModel(app: Application) : AndroidViewModel(app) {
                     if (current.submitting || current.signedIn) current.copy(booting = false)
                     else current.copy(booting = false, loading = false, signedIn = false)
                 }
+                return@launch
+            }
+            repository.syncPushToken()
+            if (!repository.hasAdmin()) {
+                showSignedOut()
                 return@launch
             }
             val token = nextToken()

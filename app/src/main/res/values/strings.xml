@@ -2,6 +2,9 @@
 <resources>
     <string name="app_name">Shopping List</string>
     <string name="channel_name">Shopping List</string>
+    <string name="channel_bar_status_id" translatable="false">bar_status</string>
+    <string name="channel_bar_status_name">Bar status</string>
+    <string name="channel_bar_status_desc">When the Speakeasy opens or closes.</string>
     <string name="needs_sign_in">The list needs a sign-in</string>
     <string name="action_purchased">Purchased</string>
     <string name="double_check">Double check</string>

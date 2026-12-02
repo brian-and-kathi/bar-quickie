@@ -22,6 +22,16 @@ class BarApi {
     fun postShopping(cookies: SessionCookies, json: String): RawHttp =
         send("POST", "/api/admin/shopping", cookies, json)
 
+    fun registerPushToken(cookies: SessionCookies, token: String): RawHttp {
+        val request = registerPushTokenRequest(token)
+        return send(request.method, request.path, cookies, request.body)
+    }
+
+    fun deletePushToken(cookies: SessionCookies, token: String): RawHttp {
+        val request = deletePushTokenRequest(token)
+        return send(request.method, request.path, cookies, request.body)
+    }
+
     private fun send(
         method: String,
         path: String,
@@ -71,5 +81,30 @@ class BarApi {
     companion object {
         const val ORIGIN = "https://speakeasy.brianandkathi.com"
         const val USER_AGENT = "ShoppingList/1.0.0"
+        const val PUSH_TOKENS_PATH = "/api/admin/push-tokens"
+        const val PLATFORM_ANDROID = "android"
+
+        fun registerPushTokenRequest(token: String): PushTokenRequest =
+            PushTokenRequest(
+                method = "POST",
+                path = PUSH_TOKENS_PATH,
+                body = JSONObject()
+                    .put("token", token)
+                    .put("platform", PLATFORM_ANDROID)
+                    .toString()
+            )
+
+        fun deletePushTokenRequest(token: String): PushTokenRequest =
+            PushTokenRequest(
+                method = "DELETE",
+                path = PUSH_TOKENS_PATH,
+                body = JSONObject().put("token", token).toString()
+            )
     }
 }
+
+data class PushTokenRequest(
+    val method: String,
+    val path: String,
+    val body: String
+)
