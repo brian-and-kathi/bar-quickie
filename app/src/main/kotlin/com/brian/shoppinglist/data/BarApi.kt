@@ -19,6 +19,10 @@ class BarApi {
     fun getShopping(cookies: SessionCookies): RawHttp =
         send("GET", "/api/admin/shopping", cookies, null)
 
+    /** Public open/closed. No admin cookie. */
+    fun getBarStatus(): RawHttp =
+        send("GET", "/api/bar/status", SessionCookies(), null)
+
     fun postShopping(cookies: SessionCookies, json: String): RawHttp =
         send("POST", "/api/admin/shopping", cookies, json)
 

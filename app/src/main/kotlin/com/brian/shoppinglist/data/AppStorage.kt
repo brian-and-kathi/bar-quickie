@@ -20,6 +20,9 @@ class AppStorage(private val context: Context) {
     object Keys {
         val MX_ADMIN = stringPreferencesKey("mx_admin")
         val MX_DEVICE = stringPreferencesKey("mx_device")
+        val BAR_OPEN = booleanPreferencesKey("bar_open")
+        val SIGN_IN_PENDING = booleanPreferencesKey("sign_in_pending")
+        val SIGN_IN_SUPPRESSED = booleanPreferencesKey("sign_in_suppressed")
     }
 
     fun getStringFlow(key: Preferences.Key<String>, default: String? = null): Flow<String?> =
@@ -77,5 +80,40 @@ class AppStorage(private val context: Context) {
     /** Drops the admin session only. The device cookie stays. */
     suspend fun clearAdmin() {
         context.dataStore.edit { it.remove(Keys.MX_ADMIN) }
+    }
+
+    /** Null until a status read succeeds. Not cleared on sign-out. */
+    suspend fun readBarOpen(): Boolean? {
+        val prefs = context.dataStore.data.first()
+        if (!prefs.contains(Keys.BAR_OPEN)) return null
+        return prefs[Keys.BAR_OPEN]
+    }
+
+    suspend fun writeBarOpen(open: Boolean) {
+        context.dataStore.edit { it[Keys.BAR_OPEN] = open }
+    }
+
+    suspend fun readSignInPending(): Boolean {
+        val prefs = context.dataStore.data.first()
+        return prefs[Keys.SIGN_IN_PENDING] == true
+    }
+
+    suspend fun setSignInPending(pending: Boolean) {
+        context.dataStore.edit { prefs ->
+            if (pending) prefs[Keys.SIGN_IN_PENDING] = true
+            else prefs.remove(Keys.SIGN_IN_PENDING)
+        }
+    }
+
+    suspend fun readSignInSuppressed(): Boolean {
+        val prefs = context.dataStore.data.first()
+        return prefs[Keys.SIGN_IN_SUPPRESSED] == true
+    }
+
+    suspend fun setSignInSuppressed(suppressed: Boolean) {
+        context.dataStore.edit { prefs ->
+            if (suppressed) prefs[Keys.SIGN_IN_SUPPRESSED] = true
+            else prefs.remove(Keys.SIGN_IN_SUPPRESSED)
+        }
     }
 }

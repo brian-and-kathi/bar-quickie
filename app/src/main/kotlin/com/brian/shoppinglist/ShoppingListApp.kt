@@ -10,9 +10,12 @@ class ShoppingListApp : Application() {
     lateinit var repository: ShoppingRepository
         private set
 
+    lateinit var notifier: ShoppingNotifier
+        private set
+
     override fun onCreate() {
         super.onCreate()
-        val notifier = ShoppingNotifier(this)
+        notifier = ShoppingNotifier(this)
         notifier.ensureChannel()
         repository = ShoppingRepository(AppStorage(this), notifier)
         ShoppingWork.schedule(this)

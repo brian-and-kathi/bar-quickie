@@ -28,8 +28,8 @@ object ReleaseLookup {
     fun downloadApk(url: String, cacheRoot: File): File {
         if (!url.startsWith("https://")) error("download refused")
         val directory = File(cacheRoot, "updates").apply { mkdirs() }
-        val destination = File(directory, "shopping-list-update.apk")
-        val partial = File(directory, "shopping-list-update.apk.part")
+        val destination = File(directory, "bar-quickie-update.apk")
+        val partial = File(directory, "bar-quickie-update.apk.part")
         if (partial.exists() && !partial.delete()) error("replace failed")
         try {
             val connection = openFollowingRedirects(url)
@@ -100,7 +100,7 @@ object ReleaseLookup {
     }
 
     private const val LATEST =
-        "https://api.github.com/repos/brian-and-kathi/shopping-list/releases/latest"
+        "https://api.github.com/repos/brian-and-kathi/bar-quickie/releases/latest"
     private const val APK_TYPE = "application/vnd.android.package-archive"
     private const val USER_AGENT = "ShoppingList"
     private const val MAX_REDIRECTS = 5

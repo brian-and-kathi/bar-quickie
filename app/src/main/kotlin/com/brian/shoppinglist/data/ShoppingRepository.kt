@@ -1,6 +1,8 @@
 package com.brian.shoppinglist.data
 
+import com.brian.shoppinglist.notify.BarQuickiePolicy
 import com.brian.shoppinglist.notify.ShoppingNotifier
+import com.brian.shoppinglist.notify.ShoppingSignal
 import com.brian.shoppinglist.notify.addBody
 import com.brian.shoppinglist.notify.purchasedBody
 import com.brian.shoppinglist.notify.removeBody
@@ -32,10 +34,14 @@ class ShoppingRepository(
     private val api: BarApi = BarApi()
 ) {
     private val gate = Mutex()
+    private var rememberedItems: List<ShoppingItem>? = null
 
     suspend fun hasAdmin(): Boolean = withContext(Dispatchers.IO) {
         !storage.readSession().admin.isNullOrEmpty()
     }
+
+    /** Last successful open flag. Not behind the refresh lock, so the watcher can read it immediately. */
+    suspend fun storedBarOpen(): Boolean? = storage.readBarOpen()
 
     suspend fun login(pin: String): LoginResult = guarded {
         if (!PIN.matches(pin)) return@guarded LoginResult.Rejected
@@ -51,6 +57,8 @@ class ShoppingRepository(
                 200 -> when (parseLoginResponse(raw.body)) {
                     LoginParse.Ok -> {
                         notifier.cancelNeedsSignIn()
+                        storage.setSignInPending(false)
+                        storage.setSignInSuppressed(false)
                         LoginResult.Success
                     }
                     is LoginParse.Err -> LoginResult.Unreachable
@@ -97,41 +105,107 @@ class ShoppingRepository(
 
     suspend fun signOut() = guarded {
         storage.clearAdmin()
+        storage.setSignInPending(false)
+        storage.setSignInSuppressed(false)
+        rememberedItems = null
         notifier.cancelList()
     }
 
     private suspend fun exchange(call: (SessionCookies) -> RawHttp): Outcome {
         val session = storage.readSession()
         if (session.admin.isNullOrEmpty()) {
-            notifier.cancelList()
+            applyNotices(ShoppingSignal.DropList, emptyList())
             return Outcome.SignedOut
         }
         val raw = try {
             call(session)
         } catch (_: IOException) {
+            applyNotices(ShoppingSignal.Leave, emptyList())
             return Outcome.Failed(COULD_NOT_REACH)
         }
         persistCookies(session, raw)
         if (raw.code == 401) {
             storage.clearAdmin()
-            notifier.cancelList()
-            notifier.showNeedsSignIn()
+            applyNotices(ShoppingSignal.NeedsSignIn, emptyList())
             return Outcome.SignedOut
         }
         if (raw.code !in 200..299) {
+            applyNotices(ShoppingSignal.Leave, emptyList())
             return Outcome.Failed(errorMessage(raw.body))
         }
         return try {
             when (val parsed = parseShoppingResponse(raw.body)) {
                 is ShoppingResponse.Ok -> {
-                    notifier.showList(parsed.items)
+                    val signal = if (parsed.items.isEmpty()) ShoppingSignal.Empty else ShoppingSignal.NonEmpty
+                    applyNotices(signal, parsed.items)
                     Outcome.Items(parsed.items)
                 }
-                is ShoppingResponse.Err -> Outcome.Failed(displayError(parsed.error, parsed.retryAfterSeconds))
+                is ShoppingResponse.Err -> {
+                    applyNotices(ShoppingSignal.Leave, emptyList())
+                    Outcome.Failed(displayError(parsed.error, parsed.retryAfterSeconds))
+                }
             }
         } catch (_: JSONException) {
+            applyNotices(ShoppingSignal.Leave, emptyList())
             Outcome.Failed(COULD_NOT_REACH)
         }
+    }
+
+    private suspend fun applyNotices(shopping: ShoppingSignal, items: List<ShoppingItem>) {
+        val previous = storage.readBarOpen()
+        val kind = readBarKind()
+        when (kind) {
+            BarStatusKind.Open -> storage.writeBarOpen(true)
+            BarStatusKind.Closed -> storage.writeBarOpen(false)
+            BarStatusKind.Unavailable -> Unit
+        }
+
+        var signal = shopping
+        var rows = items
+        when (shopping) {
+            ShoppingSignal.NonEmpty, ShoppingSignal.Empty -> {
+                rememberedItems = items
+                storage.setSignInPending(false)
+                storage.setSignInSuppressed(false)
+            }
+            ShoppingSignal.NeedsSignIn -> {
+                rememberedItems = null
+                storage.setSignInPending(true)
+            }
+            ShoppingSignal.Leave, ShoppingSignal.DropList -> Unit
+        }
+
+        val showingBar = BarQuickiePolicy.showingBar(kind, previous)
+        if (!showingBar && previous == true && signal == ShoppingSignal.Leave) {
+            rememberedItems?.let { remembered ->
+                rows = remembered
+                signal = if (remembered.isEmpty()) ShoppingSignal.Empty else ShoppingSignal.NonEmpty
+            }
+        }
+        val pending = storage.readSignInPending()
+        if (!showingBar && signal == ShoppingSignal.DropList && pending && storage.readSignInSuppressed()) {
+            signal = ShoppingSignal.NeedsSignIn
+        }
+        if (showingBar && (pending || signal == ShoppingSignal.NeedsSignIn)) {
+            storage.setSignInSuppressed(true)
+        } else if (
+            signal == ShoppingSignal.NeedsSignIn ||
+            signal == ShoppingSignal.NonEmpty ||
+            signal == ShoppingSignal.Empty
+        ) {
+            storage.setSignInSuppressed(false)
+        }
+
+        notifier.applyNotices(BarQuickiePolicy.decide(kind, previous, signal), rows)
+    }
+
+    private fun readBarKind(): BarStatusKind {
+        val raw = try {
+            api.getBarStatus()
+        } catch (_: IOException) {
+            return BarStatusKind.Unavailable
+        }
+        return BarStatus.interpret(raw.code, raw.body)
     }
 
     private suspend fun persistCookies(previous: SessionCookies, raw: RawHttp) {

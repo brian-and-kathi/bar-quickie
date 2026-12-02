@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Shopping List</string>
+    <string name="app_name">Bar Quickie</string>
     <string name="channel_name">Shopping List</string>
+    <string name="bar_channel_name">Bar Quickie</string>
     <string name="needs_sign_in">The list needs a sign-in</string>
     <string name="action_purchased">Purchased</string>
     <string name="double_check">Double check</string>
@@ -11,5 +12,5 @@
     <string name="update_install">Install</string>
     <string name="update_downloading">Downloading update…</string>
     <string name="update_failed">The update did not install.</string>
-    <string name="update_allow">Allow Shopping List to install updates, then tap Install again.</string>
+    <string name="update_allow">Allow Bar Quickie to install updates, then tap Install again.</string>
 </resources>

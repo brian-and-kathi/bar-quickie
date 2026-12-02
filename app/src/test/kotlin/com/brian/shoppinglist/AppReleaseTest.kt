@@ -53,17 +53,17 @@ class AppReleaseTest {
               "tag_name": "v1.0.1",
               "assets": [
                 {"name": "notes.txt", "browser_download_url": "https://github.com/notes.txt"},
-                {"name": "shopping-list-1.0.1.apk", "browser_download_url": "https://github.com/shopping-list.apk"}
+                {"name": "bar-quickie-1.0.1.apk", "browser_download_url": "https://github.com/bar-quickie.apk"}
               ]
             }
         """.trimIndent()
         val release = parseLatestRelease(json)
         assertEquals("v1.0.1", release?.version)
-        assertEquals("https://github.com/shopping-list.apk", release?.downloadUrl)
+        assertEquals("https://github.com/bar-quickie.apk", release?.downloadUrl)
         val offer = releaseOffer(release!!.version, release.downloadUrl, "1.0.0")
         assertEquals("1.0.1", offer?.versionName)
-        assertEquals("https://github.com/shopping-list.apk", offer?.apkUrl)
-        assertNull(releaseOffer("1.0.0", "https://github.com/shopping-list.apk", "1.0.0"))
+        assertEquals("https://github.com/bar-quickie.apk", offer?.apkUrl)
+        assertNull(releaseOffer("1.0.0", "https://github.com/bar-quickie.apk", "1.0.0"))
     }
 
     @Test
@@ -71,11 +71,11 @@ class AppReleaseTest {
         val json = """
             {"tag_name":"v1.0.1","assets":[
               {"name":"other.apk","browser_download_url":"https://github.com/other.apk"},
-              {"name":"shopping-list-1.0.1.apk","browser_download_url":"https://github.com/shopping-list.apk"}
+              {"name":"bar-quickie-1.0.1.apk","browser_download_url":"https://github.com/bar-quickie.apk"}
             ]}
         """.trimIndent()
         assertEquals(
-            "https://github.com/shopping-list.apk",
+            "https://github.com/bar-quickie.apk",
             parseLatestRelease(json)?.downloadUrl
         )
         val ambiguous = """
@@ -87,7 +87,7 @@ class AppReleaseTest {
         assertNull(parseLatestRelease(ambiguous)?.downloadUrl)
         val insecure = """
             {"tag_name":"v1.0.1","assets":[
-              {"name":"shopping-list-1.0.1.apk","browser_download_url":"http://github.com/shopping-list.apk"}
+              {"name":"bar-quickie-1.0.1.apk","browser_download_url":"http://github.com/bar-quickie.apk"}
             ]}
         """.trimIndent()
         assertNull(parseLatestRelease(insecure)?.downloadUrl)

@@ -81,7 +81,7 @@ object AppUpdate {
             if (refreshInFlight) return
             refreshInFlight = true
         }
-        thread(name = "shopping-list-update") {
+        thread(name = "bar-quickie-update") {
             val found = try {
                 fetchAndStore(app)
             } catch (_: Exception) {
@@ -115,7 +115,7 @@ object AppUpdate {
         installInFlight = true
         shownOffer = null
         Toast.makeText(activity, R.string.update_downloading, Toast.LENGTH_SHORT).show()
-        thread(name = "shopping-list-update") {
+        thread(name = "bar-quickie-update") {
             val file = try {
                 ReleaseLookup.downloadApk(offer.apkUrl, activity.applicationContext.cacheDir)
             } catch (_: Exception) {
