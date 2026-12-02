@@ -23,7 +23,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import androidx.navigation.compose.rememberNavController
 import com.brian.shoppinglist.navigation.AppNavHost
-import com.brian.shoppinglist.relay.BarWatchService
 import com.brian.shoppinglist.ui.theme.ShoppingListTheme
 import com.brian.shoppinglist.util.AppUpdate
 import com.brian.shoppinglist.util.ReleaseOffer
@@ -77,7 +76,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        BarWatchService.start(this)
         readyOffer = AppUpdate.shownOffer(this)
         AppUpdate.refreshAsync(this) { offer ->
             if (offer != null && AppUpdate.claimPrompt(this, offer)) readyOffer = offer

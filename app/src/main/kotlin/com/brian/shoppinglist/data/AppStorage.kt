@@ -21,6 +21,9 @@ class AppStorage(private val context: Context) {
         val MX_ADMIN = stringPreferencesKey("mx_admin")
         val MX_DEVICE = stringPreferencesKey("mx_device")
         val BAR_OPEN = booleanPreferencesKey("bar_open")
+        val BAR_OPEN_UNTIL = stringPreferencesKey("bar_open_until")
+        val FCM_TOKEN = stringPreferencesKey("fcm_token")
+        val FCM_REGISTERED = stringPreferencesKey("fcm_registered_token")
         val SIGN_IN_PENDING = booleanPreferencesKey("sign_in_pending")
         val SIGN_IN_SUPPRESSED = booleanPreferencesKey("sign_in_suppressed")
     }
@@ -89,8 +92,18 @@ class AppStorage(private val context: Context) {
         return prefs[Keys.BAR_OPEN]
     }
 
-    suspend fun writeBarOpen(open: Boolean) {
-        context.dataStore.edit { it[Keys.BAR_OPEN] = open }
+    /** Empty when the bar is closed or the next close time is not still in the future. */
+    suspend fun readBarOpenUntil(): String {
+        val prefs = context.dataStore.data.first()
+        return prefs[Keys.BAR_OPEN_UNTIL].orEmpty()
+    }
+
+    suspend fun writeBarState(open: Boolean, openUntil: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.BAR_OPEN] = open
+            if (openUntil.isEmpty()) prefs.remove(Keys.BAR_OPEN_UNTIL)
+            else prefs[Keys.BAR_OPEN_UNTIL] = openUntil
+        }
     }
 
     suspend fun readSignInPending(): Boolean {

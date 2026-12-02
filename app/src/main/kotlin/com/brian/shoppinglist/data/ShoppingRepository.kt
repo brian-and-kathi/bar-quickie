@@ -7,6 +7,13 @@ import com.brian.shoppinglist.notify.addBody
 import com.brian.shoppinglist.notify.purchasedBody
 import com.brian.shoppinglist.notify.removeBody
 import com.brian.shoppinglist.notify.toggleBody
+import com.brian.shoppinglist.push.AutoClosePlan
+import com.brian.shoppinglist.push.BarAutoClose
+import com.brian.shoppinglist.push.BarPushEffect
+import com.brian.shoppinglist.push.BarPushPolicy
+import com.brian.shoppinglist.push.PushMessage
+import com.brian.shoppinglist.work.BarCloseScheduler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -31,7 +38,10 @@ sealed class LoginResult {
 class ShoppingRepository(
     private val storage: AppStorage,
     private val notifier: ShoppingNotifier,
-    private val api: BarApi = BarApi()
+    private val api: BarApi = BarApi(),
+    private val pushTokens: PushTokenSync? = null,
+    private val closeWork: BarCloseScheduler = BarCloseScheduler.NONE,
+    private val nowMillis: () -> Long = { System.currentTimeMillis() }
 ) {
     private val gate = Mutex()
     private var rememberedItems: List<ShoppingItem>? = null
@@ -40,44 +50,12 @@ class ShoppingRepository(
         !storage.readSession().admin.isNullOrEmpty()
     }
 
-    /** Last successful open flag. Not behind the refresh lock, so the watcher can read it immediately. */
-    suspend fun storedBarOpen(): Boolean? = storage.readBarOpen()
-
-    suspend fun login(pin: String): LoginResult = guarded {
-        if (!PIN.matches(pin)) return@guarded LoginResult.Rejected
-        val session = storage.readSession()
-        val raw = try {
-            api.login(pin, session)
-        } catch (_: IOException) {
-            return@guarded LoginResult.Unreachable
+    suspend fun login(pin: String): LoginResult {
+        val result = guarded { loginBody(pin) }
+        if (result == LoginResult.Success) {
+            runPush { pushTokens?.ensureRegistered() }
         }
-        persistCookies(session, raw)
-        try {
-            when (raw.code) {
-                200 -> when (parseLoginResponse(raw.body)) {
-                    LoginParse.Ok -> {
-                        notifier.cancelNeedsSignIn()
-                        storage.setSignInPending(false)
-                        storage.setSignInSuppressed(false)
-                        LoginResult.Success
-                    }
-                    is LoginParse.Err -> LoginResult.Unreachable
-                }
-                401 -> LoginResult.WrongPin
-                429 -> {
-                    val parsed = runCatching { parseLoginResponse(raw.body) }.getOrNull()
-                    val seconds = (parsed as? LoginParse.Err)?.retryAfterSeconds
-                    LoginResult.Locked(seconds)
-                }
-                else -> LoginResult.Unreachable
-            }
-        } catch (_: JSONException) {
-            when (raw.code) {
-                401 -> LoginResult.WrongPin
-                429 -> LoginResult.Locked(null)
-                else -> LoginResult.Unreachable
-            }
-        }
+        return result
     }
 
     suspend fun refresh(): Outcome = guarded { exchange { api.getShopping(it) } }
@@ -103,12 +81,122 @@ class ShoppingRepository(
         exchange { api.postShopping(it, purchasedBody().toString()) }
     }
 
+    suspend fun syncPushToken() {
+        runPush { pushTokens?.ensureRegistered() }
+    }
+
     suspend fun signOut() = guarded {
+        runPush { pushTokens?.unregisterBestEffort() }
         storage.clearAdmin()
         storage.setSignInPending(false)
         storage.setSignInSuppressed(false)
         rememberedItems = null
         notifier.cancelList()
+    }
+
+    /** 401 from push-token registration. Same sign-in recovery as the shopping API. */
+    suspend fun onPushUnauthorized() = guarded {
+        storage.clearAdmin()
+        applyNotices(ShoppingSignal.NeedsSignIn, emptyList())
+    }
+
+    /**
+     * Applies a bar-status push immediately. A close also refreshes the list so the
+     * shopping notification matches the server once the links notification is down.
+     */
+    suspend fun onBarPush(message: PushMessage.BarStatus) {
+        val closed = guarded {
+            val (signal, items) = snapshotShopping()
+            val effect = BarPushPolicy.effect(message, signal, nowMillis())
+            applyEffect(effect, signal, items)
+            effect.kind == BarStatusKind.Closed
+        }
+        if (closed) refresh()
+    }
+
+    /**
+     * Fires at [openUntil]. Closes only when this worker still matches the open period
+     * stored on the device, then refreshes so the shopping notification can post.
+     */
+    suspend fun closeIfStill(expectedOpenUntil: String) {
+        val closed = guarded {
+            val open = storage.readBarOpen() == true
+            val until = storage.readBarOpenUntil()
+            if (!BarAutoClose.shouldAutoClose(open, until, expectedOpenUntil)) return@guarded false
+            val delay = BarAutoClose.delayMillis(until, nowMillis())
+            if (delay != null) {
+                closeWork.schedule(until, delay)
+                return@guarded false
+            }
+            val (signal, items) = snapshotShopping()
+            applyEffect(BarPushPolicy.closed(signal), signal, items)
+            true
+        }
+        if (closed) refresh()
+    }
+
+    /**
+     * On boot and process start: reschedule a future close, and close locally when
+     * that time has already passed. A stored open bar keeps the links notification up.
+     */
+    suspend fun restoreAutoClose() = guarded {
+        val open = storage.readBarOpen()
+        val until = storage.readBarOpenUntil()
+        when (val plan = BarAutoClose.plan(open == true, until, nowMillis())) {
+            is AutoClosePlan.Schedule -> {
+                closeWork.schedule(until, plan.delayMillis)
+                val (signal, items) = snapshotShopping()
+                present(BarStatusKind.Open, open, signal, items)
+            }
+            AutoClosePlan.CloseNow -> {
+                val (signal, items) = snapshotShopping()
+                applyEffect(BarPushPolicy.closed(signal), signal, items)
+            }
+            AutoClosePlan.Idle -> {
+                closeWork.cancel()
+                if (open == true) {
+                    val (signal, items) = snapshotShopping()
+                    present(BarStatusKind.Open, open, signal, items)
+                }
+            }
+        }
+    }
+
+    private suspend fun loginBody(pin: String): LoginResult {
+        if (!PIN.matches(pin)) return LoginResult.Rejected
+        val session = storage.readSession()
+        val raw = try {
+            api.login(pin, session)
+        } catch (_: IOException) {
+            return LoginResult.Unreachable
+        }
+        persistCookies(session, raw)
+        return try {
+            when (raw.code) {
+                200 -> when (parseLoginResponse(raw.body)) {
+                    LoginParse.Ok -> {
+                        notifier.cancelNeedsSignIn()
+                        storage.setSignInPending(false)
+                        storage.setSignInSuppressed(false)
+                        LoginResult.Success
+                    }
+                    is LoginParse.Err -> LoginResult.Unreachable
+                }
+                401 -> LoginResult.WrongPin
+                429 -> {
+                    val parsed = runCatching { parseLoginResponse(raw.body) }.getOrNull()
+                    val seconds = (parsed as? LoginParse.Err)?.retryAfterSeconds
+                    LoginResult.Locked(seconds)
+                }
+                else -> LoginResult.Unreachable
+            }
+        } catch (_: JSONException) {
+            when (raw.code) {
+                401 -> LoginResult.WrongPin
+                429 -> LoginResult.Locked(null)
+                else -> LoginResult.Unreachable
+            }
+        }
     }
 
     private suspend fun exchange(call: (SessionCookies) -> RawHttp): Outcome {
@@ -153,13 +241,37 @@ class ShoppingRepository(
 
     private suspend fun applyNotices(shopping: ShoppingSignal, items: List<ShoppingItem>) {
         val previous = storage.readBarOpen()
-        val kind = readBarKind()
-        when (kind) {
-            BarStatusKind.Open -> storage.writeBarOpen(true)
-            BarStatusKind.Closed -> storage.writeBarOpen(false)
-            BarStatusKind.Unavailable -> Unit
-        }
+        val reading = readBarReading()
+        storeReading(reading)
+        present(reading.kind, previous, shopping, items)
+    }
 
+    private suspend fun applyEffect(
+        effect: BarPushEffect,
+        signal: ShoppingSignal,
+        items: List<ShoppingItem>
+    ) {
+        val previous = storage.readBarOpen()
+        when (effect.kind) {
+            BarStatusKind.Open -> storage.writeBarState(true, effect.openUntil)
+            BarStatusKind.Closed -> storage.writeBarState(false, "")
+            BarStatusKind.Unavailable -> return
+        }
+        val delay = effect.scheduleDelayMillis
+        if (delay != null && effect.kind == BarStatusKind.Open) {
+            closeWork.schedule(effect.openUntil, delay)
+        } else {
+            closeWork.cancel()
+        }
+        present(effect.kind, previous, signal, items)
+    }
+
+    private suspend fun present(
+        kind: BarStatusKind,
+        previous: Boolean?,
+        shopping: ShoppingSignal,
+        items: List<ShoppingItem>
+    ) {
         var signal = shopping
         var rows = items
         when (shopping) {
@@ -199,13 +311,40 @@ class ShoppingRepository(
         notifier.applyNotices(BarQuickiePolicy.decide(kind, previous, signal), rows)
     }
 
-    private fun readBarKind(): BarStatusKind {
+    private suspend fun snapshotShopping(): Pair<ShoppingSignal, List<ShoppingItem>> {
+        if (storage.readSignInPending()) return ShoppingSignal.NeedsSignIn to emptyList()
+        val items = rememberedItems ?: return ShoppingSignal.Leave to emptyList()
+        val signal = if (items.isEmpty()) ShoppingSignal.Empty else ShoppingSignal.NonEmpty
+        return signal to items
+    }
+
+    private data class BarReading(val kind: BarStatusKind, val openUntil: String)
+
+    private fun readBarReading(): BarReading {
         val raw = try {
             api.getBarStatus()
         } catch (_: IOException) {
-            return BarStatusKind.Unavailable
+            return BarReading(BarStatusKind.Unavailable, "")
         }
-        return BarStatus.interpret(raw.code, raw.body)
+        val kind = BarStatus.interpret(raw.code, raw.body)
+        val until = if (kind == BarStatusKind.Open) BarStatus.openUntil(raw.body) else ""
+        return BarReading(kind, until)
+    }
+
+    private suspend fun storeReading(reading: BarReading) {
+        when (reading.kind) {
+            BarStatusKind.Open -> {
+                val delay = BarAutoClose.delayMillis(reading.openUntil, nowMillis())
+                val until = if (delay != null) reading.openUntil else ""
+                storage.writeBarState(true, until)
+                if (delay != null) closeWork.schedule(until, delay) else closeWork.cancel()
+            }
+            BarStatusKind.Closed -> {
+                storage.writeBarState(false, "")
+                closeWork.cancel()
+            }
+            BarStatusKind.Unavailable -> Unit
+        }
     }
 
     private suspend fun persistCookies(previous: SessionCookies, raw: RawHttp) {
@@ -220,6 +359,16 @@ class ShoppingRepository(
         }
     } catch (_: JSONException) {
         COULD_NOT_REACH
+    }
+
+    private suspend fun runPush(block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            // Push registration must not break the shopping list.
+        }
     }
 
     private suspend fun <T> guarded(block: suspend () -> T): T = withContext(Dispatchers.IO) {
