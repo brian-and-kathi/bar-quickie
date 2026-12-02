@@ -20,6 +20,10 @@ class AppStorage(private val context: Context) {
     object Keys {
         val MX_ADMIN = stringPreferencesKey("mx_admin")
         val MX_DEVICE = stringPreferencesKey("mx_device")
+        val FCM_TOKEN = stringPreferencesKey("fcm_token")
+        val FCM_REGISTERED = stringPreferencesKey("fcm_registered_token")
+        val BAR_OPEN = booleanPreferencesKey("bar_open")
+        val BAR_OPEN_UNTIL = stringPreferencesKey("bar_open_until")
     }
 
     fun getStringFlow(key: Preferences.Key<String>, default: String? = null): Flow<String?> =
@@ -77,5 +81,18 @@ class AppStorage(private val context: Context) {
     /** Drops the admin session only. The device cookie stays. */
     suspend fun clearAdmin() {
         context.dataStore.edit { it.remove(Keys.MX_ADMIN) }
+    }
+
+    suspend fun readBarStatus(): Pair<Boolean, String> {
+        val prefs = context.dataStore.data.first()
+        return (prefs[Keys.BAR_OPEN] ?: false) to (prefs[Keys.BAR_OPEN_UNTIL] ?: "")
+    }
+
+    suspend fun writeBarStatus(open: Boolean, openUntil: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.BAR_OPEN] = open
+            if (openUntil.isEmpty()) prefs.remove(Keys.BAR_OPEN_UNTIL)
+            else prefs[Keys.BAR_OPEN_UNTIL] = openUntil
+        }
     }
 }

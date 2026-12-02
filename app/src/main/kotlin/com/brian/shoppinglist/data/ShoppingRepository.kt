@@ -5,6 +5,7 @@ import com.brian.shoppinglist.notify.addBody
 import com.brian.shoppinglist.notify.purchasedBody
 import com.brian.shoppinglist.notify.removeBody
 import com.brian.shoppinglist.notify.toggleBody
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -29,7 +30,8 @@ sealed class LoginResult {
 class ShoppingRepository(
     private val storage: AppStorage,
     private val notifier: ShoppingNotifier,
-    private val api: BarApi = BarApi()
+    private val api: BarApi = BarApi(),
+    private val pushTokens: PushTokenSync? = null
 ) {
     private val gate = Mutex()
 
@@ -51,6 +53,7 @@ class ShoppingRepository(
                 200 -> when (parseLoginResponse(raw.body)) {
                     LoginParse.Ok -> {
                         notifier.cancelNeedsSignIn()
+                        runPush { pushTokens?.ensureRegistered() }
                         LoginResult.Success
                     }
                     is LoginParse.Err -> LoginResult.Unreachable
@@ -95,7 +98,12 @@ class ShoppingRepository(
         exchange { api.postShopping(it, purchasedBody().toString()) }
     }
 
+    suspend fun syncPushToken() = guarded {
+        runPush { pushTokens?.ensureRegistered() }
+    }
+
     suspend fun signOut() = guarded {
+        runPush { pushTokens?.unregisterBestEffort() }
         storage.clearAdmin()
         notifier.cancelList()
     }
@@ -150,6 +158,16 @@ class ShoppingRepository(
 
     private suspend fun <T> guarded(block: suspend () -> T): T = withContext(Dispatchers.IO) {
         gate.withLock { block() }
+    }
+
+    private suspend fun runPush(block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            // Push registration must not break the shopping list.
+        }
     }
 
     companion object {

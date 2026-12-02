@@ -47,7 +47,8 @@ captures/
 *.jks
 *.keystore
 
-# Google Services (e.g. firebase)
+# Firebase config. Required at app/google-services.json to build.
+# Never commit it.
 google-services.json
 
 # OS generated files
