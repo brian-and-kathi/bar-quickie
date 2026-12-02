@@ -2,39 +2,26 @@ package com.brian.shoppinglist.notify
 
 import android.app.Notification
 import android.app.PendingIntent
-import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.net.Uri
-import android.os.Build
 import android.view.View
 import android.widget.RemoteViews
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
-import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.brian.shoppinglist.MainActivity
 import com.brian.shoppinglist.R
 import com.brian.shoppinglist.data.ShoppingItem
-import com.brian.shoppinglist.relay.startBlocked
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class ShoppingNotifier(private val context: Context) {
     private var cachedLarge: Bitmap? = null
-
-    @Volatile private var watchService: Service? = null
-
-    @Volatile private var barInForeground = false
-
-    private var shadeLoaded = false
-
-    private var shadeLinks = false
 
     fun ensureChannel() {
         val manager = NotificationManagerCompat.from(context)
@@ -50,57 +37,24 @@ class ShoppingNotifier(private val context: Context) {
         )
             .setName(context.getString(R.string.bar_channel_name))
             .build()
-        val handshake = NotificationChannelCompat.Builder(
-            HANDSHAKE_CHANNEL_ID,
-            NotificationManagerCompat.IMPORTANCE_LOW
-        )
-            .setName(context.getString(R.string.app_name))
-            .setSound(null, null)
-            .setShowBadge(false)
-            .build()
         manager.createNotificationChannel(shopping)
         manager.createNotificationChannel(bar)
-        manager.createNotificationChannel(handshake)
-        // Removes the old "Bar status" channel and any "Bar is closed" notice still on it.
         manager.deleteNotificationChannel(LEGACY_WATCH_CHANNEL_ID)
-    }
-
-    /**
-     * Called on the main thread from [android.app.Service.onStartCommand] before it returns.
-     * A stored open bar becomes the links notification. Anything else is started and removed
-     * in this call so the shade stays empty. [applyNotices] also runs on the main thread.
-     */
-    fun enterWatchForeground(service: Service, storedOpen: Boolean?) {
-        watchService = service
-        if (!shadeLoaded) {
-            shadeLinks = BarQuickiePolicy.showsForegroundLinks(storedOpen)
-            shadeLoaded = true
-        }
-        if (shadeLinks) {
-            showLinksForegroundLocked()
-        } else {
-            satisfyThenHideLocked(service)
-        }
-    }
-
-    fun detachWatch(service: Service) {
-        if (watchService === service) {
-            watchService = null
-            barInForeground = false
-        }
+        manager.deleteNotificationChannel(HANDSHAKE_CHANNEL_ID)
+        manager.deleteNotificationChannel(LEGACY_STATUS_CHANNEL_ID)
     }
 
     suspend fun applyNotices(decision: NoticeDecision, items: List<ShoppingItem>) {
         withContext(Dispatchers.Main.immediate) {
-            shadeLoaded = true
-            shadeLinks = decision.postBar
             if (decision.postBar) {
-                showBarLocked()
+                postBar(buildBar())
+                cancel(WATCH_ID)
                 cancel(LIST_ID)
                 cancel(SIGN_IN_ID)
                 return@withContext
             }
-            hideBarLocked()
+            cancel(BAR_ID)
+            cancel(WATCH_ID)
             when {
                 decision.postShopping -> showList(items)
                 decision.postSignIn -> showNeedsSignIn()
@@ -182,61 +136,6 @@ class ShoppingNotifier(private val context: Context) {
         return builder.build()
     }
 
-    private fun showLinksForegroundLocked() {
-        val service = watchService ?: return
-        promote(service, BAR_ID, buildBar())
-        barInForeground = true
-        cancel(WATCH_ID)
-        cancel(LIST_ID)
-        cancel(SIGN_IN_ID)
-    }
-
-    private fun showBarLocked() {
-        val notification = buildBar()
-        val service = watchService
-        if (service != null) {
-            val becomingOpen = !barInForeground
-            try {
-                if (becomingOpen) postBar(notification)
-                promote(service, BAR_ID, notification)
-                barInForeground = true
-                cancel(WATCH_ID)
-                return
-            } catch (error: RuntimeException) {
-                if (!startBlocked(error)) throw error
-            }
-        }
-        postBar(notification)
-        barInForeground = false
-    }
-
-    /** startForegroundService still requires startForeground, then the shade is cleared. */
-    private fun satisfyThenHideLocked(service: Service) {
-        promote(service, WATCH_ID, buildEphemeral())
-        try {
-            ServiceCompat.stopForeground(service, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        } catch (error: RuntimeException) {
-            if (!startBlocked(error)) throw error
-        }
-        barInForeground = false
-        cancel(BAR_ID)
-        cancel(WATCH_ID)
-    }
-
-    private fun hideBarLocked() {
-        val service = watchService
-        if (service != null) {
-            try {
-                ServiceCompat.stopForeground(service, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            } catch (error: RuntimeException) {
-                if (!startBlocked(error)) throw error
-            }
-        }
-        barInForeground = false
-        cancel(BAR_ID)
-        cancel(WATCH_ID)
-    }
-
     private fun postBar(notification: Notification) {
         if (!notificationsAllowed()) return
         try {
@@ -244,28 +143,6 @@ class ShoppingNotifier(private val context: Context) {
         } catch (_: SecurityException) {
             // Permission revoked between the check and the post.
         }
-    }
-
-    private fun promote(service: Service, id: Int, notification: Notification) {
-        if (Build.VERSION.SDK_INT >= 34) {
-            service.startForeground(
-                id,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
-        } else {
-            service.startForeground(id, notification)
-        }
-    }
-
-    private fun buildEphemeral(): Notification {
-        return NotificationCompat.Builder(context, HANDSHAKE_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_martini)
-            .setOngoing(true)
-            .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_MIN)
-            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
-            .build()
     }
 
     private fun buildBar(): android.app.Notification {
@@ -281,7 +158,6 @@ class ShoppingNotifier(private val context: Context) {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         martiniLarge()?.let { builder.setLargeIcon(it) }
         return builder.build()
     }
@@ -406,6 +282,7 @@ class ShoppingNotifier(private val context: Context) {
         const val CHANNEL_ID = "shopping_list"
         private const val LEGACY_WATCH_CHANNEL_ID = "bar_watch"
         private const val HANDSHAKE_CHANNEL_ID = "bar_fg"
+        private const val LEGACY_STATUS_CHANNEL_ID = "bar_status"
         private const val LIST_ID = 41
         private const val SIGN_IN_ID = 42
         private const val BAR_ID = 43

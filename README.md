@@ -8,27 +8,30 @@ When the bar is closed and the shopping list has anything on it, the app posts a
 
 A status the server cannot give (HTTP 503 or a failed read) does not count as closed. The last successful open or closed answer is kept. Until one succeeds, the bar notification stays down.
 
-Sign-in is a 4-digit admin PIN. The PIN is not stored. Session cookies (`mx_admin`, `mx_device`) live in DataStore. Bar open/closed needs no PIN.
+Sign-in is a 4-digit admin PIN. The PIN is not stored. Session cookies (`mx_admin`, `mx_device`) live in DataStore. Bar open/closed needs no PIN. The FCM token is registered with the bar after sign-in and is not logged.
 
-A foreground service watches the public bar-status relay at `wss://mixology-relay.brian-952.workers.dev/ws?topic=bar:status`. A notice, and a hello whose version this watcher has not applied yet, refetches bar status immediately, so opening the bar on the PC posts Bar Quickie without waiting for the 15-minute poll. If the relay is down, it refetches about every 30 seconds. The 15-minute poll remains the backstop. While the bar is closed, or the status is not known yet, the watcher keeps running and posts nothing. When the bar is open, the service foreground notification is the Bar Quickie links.
+The bar sends a data push when it opens or closes, and when the shopping list changes. An open push posts the Bar Quickie links and schedules a local close at `openUntil`. That local close is how the 2:00 AM ET self-close switches back to the shopping notification, because that self-close does not send a push. A close push cancels the timer and shows the shopping notification again. A shopping push refreshes the list immediately.
 
-The list and the bar status also refresh when the app opens (signed in), after sign-in, after a notification action, and about every 15 minutes while the device is online.
+The list and the bar status also refresh when the app opens, after sign-in, after a notification action, and about every 15 minutes while the device is online.
 
 ## Stack
 
 - Kotlin, Jetpack Compose, Material 3
 - Navigation Compose, ViewModel, StateFlow
 - DataStore via `AppStorage`
-- WorkManager for the 15-minute backstop poll
-- `HttpURLConnection` for the bar API; OkHttp only for the bar-status WebSocket (no Retrofit, Hilt, Room, or Firebase)
+- WorkManager for the 15-minute backstop poll and the `openUntil` auto-close
+- Firebase Cloud Messaging for bar open/close and shopping-list pushes
+- `HttpURLConnection` (no Retrofit, Hilt, or Room)
 - Dark theme only
 
 Package: `com.brian.shoppinglist`
 
 ## Build
 
+`app/google-services.json` is required to build. It is the Firebase config for project `speakeasy-bar-push` and package `com.brian.shoppinglist`. The file is gitignored. Do not commit it.
+
 ```powershell
 .\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
 ```
 
-Unit tests cover shopping JSON (including `doubleCheck` and error bodies), bar open/closed notification decisions (including 503, the eight links, and no foreground notice when the bar is closed or unknown), shopping notification copy and row order, cookie header formatting, and which relay messages refetch (notice always, hello only for a new version, junk ignored, 30-second retry while the socket is down).
+Unit tests cover shopping JSON (including `doubleCheck` and error bodies), bar open/closed notification decisions (including 503, the eight links, and an FCM open/close driving that same policy), shopping notification copy and row order, cookie header formatting, FCM payload parsing, the open-until auto-close delay, push-token registration dedupe, and push-token request formatting.
