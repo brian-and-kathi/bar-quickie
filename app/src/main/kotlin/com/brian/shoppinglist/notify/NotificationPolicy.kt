@@ -30,9 +30,8 @@ object NotificationPolicy {
         }
         val toBuy = items.filter { !it.done }
         val inCart = items.filter { it.done }
-        val ordered = toBuy + inCart
-        val rows = ordered.take(MAX_ROWS)
-        val remainder = (ordered.size - rows.size).coerceAtLeast(0)
+        val rows = items.take(MAX_ROWS)
+        val remainder = (items.size - rows.size).coerceAtLeast(0)
         return NotificationPlan(
             show = true,
             toBuyCount = toBuy.size,

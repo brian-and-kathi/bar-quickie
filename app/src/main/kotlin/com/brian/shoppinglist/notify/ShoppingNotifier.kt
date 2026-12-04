@@ -198,15 +198,21 @@ class ShoppingNotifier(private val context: Context) {
 
     private fun bigView(plan: NotificationPlan, open: PendingIntent): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.notification_shopping)
+        val shown = plan.rows.size
+        val more = plan.moreText != null
         for (index in ROW_IDS.indices) {
             val row = plan.rows.getOrNull(index)
             if (row == null) {
                 views.setViewVisibility(ROW_IDS[index], View.GONE)
+                views.setViewVisibility(DIV_IDS[index], View.GONE)
                 continue
             }
             views.setViewVisibility(ROW_IDS[index], View.VISIBLE)
+            val showDivider = index < shown - 1 || (index == shown - 1 && more)
+            views.setViewVisibility(DIV_IDS[index], if (showDivider) View.VISIBLE else View.GONE)
             views.setTextViewText(LABEL_IDS[index], row.label)
-            views.setTextViewText(CHECK_IDS[index], if (row.done) "☑" else "☐")
+            views.setViewVisibility(BOX_IDS[index], if (row.done) View.GONE else View.VISIBLE)
+            views.setViewVisibility(TICK_IDS[index], if (row.done) View.VISIBLE else View.GONE)
             val flags = if (row.done) {
                 Paint.STRIKE_THRU_TEXT_FLAG or Paint.ANTI_ALIAS_FLAG
             } else {
@@ -219,7 +225,8 @@ class ShoppingNotifier(private val context: Context) {
             )
             val toggle = togglePending(row)
             views.setOnClickPendingIntent(ROW_IDS[index], toggle)
-            views.setOnClickPendingIntent(CHECK_IDS[index], toggle)
+            views.setOnClickPendingIntent(ICON_IDS[index], toggle)
+            views.setOnClickPendingIntent(LABEL_IDS[index], toggle)
         }
         if (plan.moreText == null) {
             views.setViewVisibility(R.id.more, View.GONE)
@@ -300,14 +307,23 @@ class ShoppingNotifier(private val context: Context) {
         private val ROW_IDS = intArrayOf(
             R.id.row0, R.id.row1, R.id.row2, R.id.row3, R.id.row4, R.id.row5
         )
-        private val CHECK_IDS = intArrayOf(
-            R.id.check0, R.id.check1, R.id.check2, R.id.check3, R.id.check4, R.id.check5
+        private val ICON_IDS = intArrayOf(
+            R.id.icon0, R.id.icon1, R.id.icon2, R.id.icon3, R.id.icon4, R.id.icon5
+        )
+        private val BOX_IDS = intArrayOf(
+            R.id.box0, R.id.box1, R.id.box2, R.id.box3, R.id.box4, R.id.box5
+        )
+        private val TICK_IDS = intArrayOf(
+            R.id.tick0, R.id.tick1, R.id.tick2, R.id.tick3, R.id.tick4, R.id.tick5
         )
         private val LABEL_IDS = intArrayOf(
             R.id.label0, R.id.label1, R.id.label2, R.id.label3, R.id.label4, R.id.label5
         )
         private val TAG_IDS = intArrayOf(
             R.id.tag0, R.id.tag1, R.id.tag2, R.id.tag3, R.id.tag4, R.id.tag5
+        )
+        private val DIV_IDS = intArrayOf(
+            R.id.div0, R.id.div1, R.id.div2, R.id.div3, R.id.div4, R.id.div5
         )
     }
 }

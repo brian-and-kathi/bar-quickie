@@ -32,7 +32,7 @@ class NotificationPolicyTest {
         assertEquals(2, plan.toBuyCount)
         assertEquals("2 to buy, Lemons, Limes", plan.collapsedText)
         assertTrue(plan.offerPurchased)
-        assertEquals(listOf("1", "3", "2"), plan.rows.map { it.id })
+        assertEquals(listOf("1", "2", "3"), plan.rows.map { it.id })
         assertFalse(plan.collapsedText.contains("Gin"))
     }
 
@@ -60,7 +60,7 @@ class NotificationPolicyTest {
     }
 
     @Test
-    fun rowsAreNotDoneFirstThenDone_cappedAtSix() {
+    fun rowsStayInListOrder_cappedAtSix() {
         val items = listOf(
             item("a", "A", done = true),
             item("b", "B", done = false),
@@ -72,7 +72,7 @@ class NotificationPolicyTest {
             item("j", "J", done = true)
         )
         val plan = NotificationPolicy.plan(items)
-        assertEquals(listOf("b", "c", "e", "f", "a", "d"), plan.rows.map { it.id })
+        assertEquals(listOf("a", "b", "c", "d", "e", "f"), plan.rows.map { it.id })
         assertEquals(6, plan.rows.size)
         assertEquals(2, plan.remainder)
         assertEquals("2 more", plan.moreText)

@@ -52,7 +52,7 @@ Shopping list (only while the bar notification is not showing):
 - Show the ongoing notification when `items` is not empty. Cancel it when the list is empty. Channel id `shopping_list`, importance default, name Shopping List. Content title stays Shopping List. Cart icon unchanged.
 - Collapsed: `N to buy` plus a short comma list of labels still to buy, or `Ready to mark purchased` when every remaining line is done.
 - Same notification id and `setOnlyAlertOnce(true)` while the list stays non-empty. A later empty-then-filled list is a new post and may alert. `setOngoing(true)` while it is showing.
-- Expanded `DecoratedCustomViewStyle`: not-done first, then done, at most 6 rows, then a remainder row that opens the app. Checkbox toggles `done` via an explicit, not-exported broadcast. **Purchased** sends `{ "clear": "done" }` and is hidden when nothing is done.
+- Expanded `DecoratedCustomViewStyle`: server order (oldest first), including lines already checked, at most 6 rows, then a remainder row that opens the app. Checkbox toggles `done` via an explicit, not-exported broadcast. **Purchased** sends `{ "clear": "done" }` and is hidden when nothing is done.
 - HTTP for actions is off the main thread. A failed shopping request leaves the previous shopping notification alone, unless this refresh is what takes the bar notification down and a list from earlier in this process can be shown again.
 
 Bar Quickie (separate channel):

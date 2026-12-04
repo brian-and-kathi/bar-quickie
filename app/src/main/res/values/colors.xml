@@ -2,4 +2,7 @@
 <resources>
     <color name="window_background">#12100E</color>
     <color name="bar_quickie_red">#FFE53935</color>
+    <color name="notify_accent">#FFE0B15A</color>
+    <color name="notify_on_accent">#FF1A1408</color>
+    <color name="notify_divider">#66887A62</color>
 </resources>
